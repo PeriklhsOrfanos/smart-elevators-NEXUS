@@ -1,0 +1,156 @@
+You are working on the Smart Elevators NEXUS university project for the Programming II course at AUEB.
+
+Perform Phase 1 of the Central Controller optimization.
+
+PROJECT CONTEXT
+
+- Java 17
+- Maven
+- JUnit 5
+- REST API using Java HttpServer and HttpClient
+- Current working branch: feature/central-controller-optimization
+- Baseline: 14 successful tests, 0 failures, 0 errors, including 4 integration tests.
+
+The professor requires:
+- Command-line execution.
+- Standardized REST interfaces.
+- Support for 2–20 elevators.
+- Support for 3–200 floors.
+- Configurable operating parameters.
+- Commands sent to elevator controllers.
+- Compatibility with a future Evaluation System.
+- High code quality, automated testing, performance and interoperability.
+
+TASK 1 — Inspect existing implementation
+
+Read CentralController.java, DispatchAlgorithm.java, ElevatorController.java, UserInterface.java, pom.xml, README.md and all existing tests.
+
+Verify the current branch and working tree before making changes. Run the existing tests and record the baseline.
+
+TASK 2 — Create CentralConfig.java
+
+Extract Central Controller configuration into a dedicated class.
+
+Support configurable:
+- Number of elevators.
+- Number of floors.
+- Central Controller port.
+- Elevator endpoints and ports.
+- HTTP connection timeout.
+- Status request timeout.
+- Movement request timeout.
+
+Preserve all existing default values and constructor compatibility.
+
+Add validation for invalid parameters and duplicate elevator endpoints.
+
+Allow operating parameters to be configured from the command line while preserving the existing positional arguments.
+
+Preserve support for port 0 when starting test servers.
+
+TASK 3 — Create ElevatorClient.java
+
+Extract elevator-related HTTP communication from CentralController.java into a separate class.
+
+Responsibilities:
+- Retrieve elevator status.
+- Send movement commands.
+- Validate HTTP responses.
+- Validate elevator identifiers and reported floors.
+- Handle connection failures and timeouts.
+- Preserve thread interruption.
+- Reuse HttpClient.
+
+Preserve the existing REST endpoints, HTTP methods, request bodies and response formats.
+
+Do not introduce unnecessary dependencies.
+
+TASK 4 — Refactor CentralController.java
+
+Make CentralController responsible primarily for request orchestration.
+
+- Use CentralConfig and ElevatorClient.
+- Reduce duplicated code.
+- Improve method organization.
+- Improve naming and formatting.
+- Remove unused constants and imports.
+- Improve configuration and server startup error handling.
+- Preserve constructor compatibility.
+- Preserve start(), start(int), getPort() and stop().
+- Preserve the current request synchronization.
+- Preserve existing HTTP status codes and API behavior.
+
+Do not change the passenger request lifecycle in this phase.
+
+TASK 5 — Refactor DispatchAlgorithm.java
+
+- Remove duplicated assignment logic where appropriate.
+- Preserve the nearest available elevator strategy.
+- Preserve deterministic tie-breaking.
+- Preserve existing public method signatures.
+- Preserve all current behavior.
+
+TASK 6 — Automated testing
+
+Follow a test-driven approach where practical.
+
+Add tests for:
+- Minimum and maximum supported configurations.
+- Invalid configuration values.
+- Invalid and duplicate elevator endpoints.
+- Custom timeout configuration.
+- Available and unavailable elevators.
+- Malformed elevator responses.
+- Invalid elevator identifiers.
+- Failed movement commands.
+- Incorrect reported destination floors.
+- Central Controller lifecycle.
+- Existing REST API compatibility.
+
+Do not remove or weaken existing tests.
+
+Run:
+
+mvn clean test
+
+Then run:
+
+mvn clean package
+
+Report the actual test results.
+
+TASK 7 — Documentation
+
+Create a Markdown report under docs/ describing:
+- The initial problems.
+- All modified and created files.
+- Architectural changes.
+- Reasons for each change.
+- Mapping between changes and professor requirements.
+- Before-and-after test results.
+- Known limitations.
+- Remaining work for Evaluation System integration.
+
+Document this AI-assisted implementation under docs/ai-usage/ according to the existing repository conventions.
+
+Preserve the exact prompt and response for the professor's AI usage documentation requirements.
+
+STRICT CONSTRAINTS
+
+- Do not modify the main branch.
+- Do not commit or push automatically.
+- Do not modify ElevatorController.java or UserInterface.java.
+- Do not implement the Evaluation System yet.
+- Do not implement concurrency changes yet.
+- Do not add new REST endpoints.
+- Do not change existing REST contracts.
+- Do not change the dispatch strategy.
+- Do not introduce Spring Boot, databases or external services.
+- Do not introduce unnecessary architectural complexity.
+- Do not copy third-party source code.
+- Do not fabricate test results, token counts or costs.
+- Maintain compatibility with Java 17.
+
+If any proposed refactoring would break existing interoperability, preserve the existing contract and explain the limitation.
+
+Implement the changes locally, execute the tests and provide a detailed final report explaining what changed and why.
