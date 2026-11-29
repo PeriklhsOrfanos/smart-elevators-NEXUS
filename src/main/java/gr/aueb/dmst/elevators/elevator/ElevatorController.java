@@ -1,4 +1,3 @@
-
 package gr.aueb.dmst.elevators.elevator;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -8,20 +7,45 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class ElevatorController {
 
+    public static final long DEFAULT_TRAVEL_DURATION_MS = 1000L;
+    public static final long DEFAULT_STOP_DURATION_MS = 2000L;
+
     private final char elevatorId;
     private final int numberOfFloors;
+    private final long travelDurationPerFloorMs;
+    private final long stopDurationMs;
+
     private int currentFloor;
     private String status;
 
     private HttpServer server;
+    private ScheduledExecutorService scheduler;
 
     public ElevatorController(
             char elevatorId,
             int initialFloor,
             int numberOfFloors) {
+        this(
+            elevatorId,
+            initialFloor,
+            numberOfFloors,
+            DEFAULT_TRAVEL_DURATION_MS,
+            DEFAULT_STOP_DURATION_MS
+        );
+    }
+
+    public ElevatorController(
+            char elevatorId,
+            int initialFloor,
+            int numberOfFloors,
+            long travelDurationPerFloorMs,
+            long stopDurationMs) {
 
         if (elevatorId < 'A' || elevatorId > 'T') {
             throw new IllegalArgumentException(
@@ -41,17 +65,26 @@ public class ElevatorController {
             );
         }
 
+        if (travelDurationPerFloorMs < 0 || stopDurationMs < 0) {
+            throw new IllegalArgumentException(
+                "Durations must be non-negative"
+            );
+        }
+
         this.elevatorId = elevatorId;
         this.currentFloor = initialFloor;
         this.numberOfFloors = numberOfFloors;
+        this.travelDurationPerFloorMs = travelDurationPerFloorMs;
+        this.stopDurationMs = stopDurationMs;
         this.status = "IDLE";
+        this.scheduler = Executors.newSingleThreadScheduledExecutor();
     }
 
     public static void main(String[] args) {
 
-        if (args.length != 4) {
+        if (args.length != 4 && args.length != 6) {
             System.out.println(
-                "Usage: ElevatorController <ID> <floor> <floors> <port>"
+                "Usage: ElevatorController <ID> <floor> <floors> <port> [<travelMs> <stopMs>]"
             );
             return;
         }
@@ -70,8 +103,15 @@ public class ElevatorController {
                 throw new IllegalArgumentException("Invalid port");
             }
 
+            long travelMs = args.length == 6
+                ? Long.parseLong(args[4])
+                : DEFAULT_TRAVEL_DURATION_MS;
+            long stopMs = args.length == 6
+                ? Long.parseLong(args[5])
+                : DEFAULT_STOP_DURATION_MS;
+
             ElevatorController elevator =
-                new ElevatorController(id, floor, floors);
+                new ElevatorController(id, floor, floors, travelMs, stopMs);
 
             elevator.start(port);
 
@@ -83,6 +123,10 @@ public class ElevatorController {
     public void start(int port) {
 
         try {
+            if (scheduler == null || scheduler.isShutdown()) {
+                scheduler = Executors.newSingleThreadScheduledExecutor();
+            }
+
             server = HttpServer.create(
                 new InetSocketAddress(port), 0
             );
@@ -108,25 +152,41 @@ public class ElevatorController {
         }
     }
 
+    public int getPort() {
+        if (server == null) {
+            throw new IllegalStateException(
+                "Elevator server has not started"
+            );
+        }
 
-
-public int getPort() {
-    if (server == null) {
-        throw new IllegalStateException(
-            "Elevator server has not started"
-        );
+        return server.getAddress().getPort();
     }
 
-    return server.getAddress().getPort();
-}
-
-public void stop() {
-    if (server != null) {
-        server.stop(0);
-        server = null;
+    public void stop() {
+        if (server != null) {
+            server.stop(0);
+            server = null;
+        }
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+        }
     }
-}
 
+    public synchronized int getCurrentFloor() {
+        return currentFloor;
+    }
+
+    public synchronized String getStatus() {
+        return status;
+    }
+
+    public long getTravelDurationPerFloorMs() {
+        return travelDurationPerFloorMs;
+    }
+
+    public long getStopDurationMs() {
+        return stopDurationMs;
+    }
 
     private synchronized void handleStatus(HttpExchange exchange)
             throws IOException {
@@ -175,24 +235,54 @@ public void stop() {
             return;
         }
 
-        // Initial simple simulation.
-        if (destination > currentFloor) {
-            status = "MOVING_UP";
-        } else if (destination < currentFloor) {
-            status = "MOVING_DOWN";
+        if (!"IDLE".equals(status)) {
+            sendResponse(exchange, 409,
+                "{\"error\":\"Elevator is currently busy\"}");
+            return;
         }
+
+        if (destination == currentFloor) {
+            status = "STOPPED";
+            scheduleStopCompletion();
+            sendResponse(exchange, 200,
+                "{\"result\":\"STOPPING\",\"floor\":" + currentFloor + "}");
+            return;
+        }
+
+        int direction = destination > currentFloor ? 1 : -1;
+        status = direction > 0 ? "MOVING_UP" : "MOVING_DOWN";
 
         System.out.println(
             "Elevator " + elevatorId + ": "
             + currentFloor + " -> " + destination
         );
 
-        currentFloor = destination;
-        status = "IDLE";
+        scheduleNextStep(destination, direction);
 
         sendResponse(exchange, 200,
-            "{\"result\":\"ARRIVED\",\"floor\":"
-            + currentFloor + "}");
+            "{\"result\":\"MOVING\",\"destination\":" + destination + "}");
+    }
+
+    private void scheduleNextStep(int destination, int direction) {
+        scheduler.schedule(() -> {
+            synchronized (this) {
+                currentFloor += direction;
+                if (currentFloor == destination) {
+                    status = "STOPPED";
+                    scheduleStopCompletion();
+                } else {
+                    scheduleNextStep(destination, direction);
+                }
+            }
+        }, travelDurationPerFloorMs, TimeUnit.MILLISECONDS);
+    }
+
+    private void scheduleStopCompletion() {
+        scheduler.schedule(() -> {
+            synchronized (this) {
+                status = "IDLE";
+            }
+        }, stopDurationMs, TimeUnit.MILLISECONDS);
     }
 
     private void sendResponse(
