@@ -1,4 +1,3 @@
-
 package gr.aueb.dmst.elevators.central;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -7,165 +6,87 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
+import java.util.Objects;
+import java.util.OptionalInt;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class CentralController {
-
+    private final CentralConfig config;
     private final int numberOfElevators;
     private final int numberOfFloors;
     private final DispatchAlgorithm dispatchAlgorithm;
-    private final int[] elevatorPorts;
-    private final HttpClient client;
-
+    private final ElevatorClient elevatorClient;
     private HttpServer server;
 
-    private static final int CENTRAL_PORT = 8080;
-    private static final int ELEVATOR_BASE_PORT = 8081;
-
-    
-public CentralController(int elevators, int floors) {
-    this(elevators, floors, defaultElevatorPorts(elevators));
-}
-
-public CentralController(
-        int elevators,
-        int floors,
-        int[] elevatorPorts) {
-
-    if (elevators < 2 || elevators > 20) {
-        throw new IllegalArgumentException(
-            "Elevators must be between 2 and 20"
-        );
+    public CentralController(int elevators, int floors) {
+        this(new CentralConfig(elevators, floors));
     }
 
-    if (floors < 3 || floors > 200) {
-        throw new IllegalArgumentException(
-            "Floors must be between 3 and 200"
-        );
+    public CentralController(int elevators, int floors, int[] elevatorPorts) {
+        this(CentralConfig.fromPorts(elevators, floors, elevatorPorts));
     }
 
-    if (elevatorPorts == null ||
-            elevatorPorts.length != elevators) {
-        throw new IllegalArgumentException(
-            "Invalid elevator port configuration"
-        );
+    public CentralController(CentralConfig config) {
+        this.config = Objects.requireNonNull(config, "config");
+        numberOfElevators = config.getElevators();
+        numberOfFloors = config.getFloors();
+        dispatchAlgorithm = new DispatchAlgorithm(numberOfElevators, numberOfFloors);
+        elevatorClient = new ElevatorClient(config);
     }
 
-    for (int port : elevatorPorts) {
-        if (port < 1 || port > 65535) {
-            throw new IllegalArgumentException(
-                "Invalid elevator port"
-            );
+    public static void main(String[] args) {
+        try {
+            new CentralController(CentralConfig.fromArgs(args)).start();
+        } catch (IllegalArgumentException e) {
+            System.err.println("Configuration error: " + e.getMessage());
+        } catch (IllegalStateException e) {
+            System.err.println("Startup error: " + e.getMessage());
         }
     }
 
-    this.numberOfElevators = elevators;
-    this.numberOfFloors = floors;
-    this.elevatorPorts = elevatorPorts.clone();
-
-    this.dispatchAlgorithm =
-        new DispatchAlgorithm(elevators, floors);
-
-    this.client = HttpClient.newBuilder()
-        .connectTimeout(Duration.ofSeconds(2))
-        .build();
-}
-
-private static int[] defaultElevatorPorts(int elevators) {
-    if (elevators < 2 || elevators > 20) {
-        throw new IllegalArgumentException(
-            "Elevators must be between 2 and 20"
-        );
+    public void start() {
+        start(config.getPort());
     }
 
-    int[] ports = new int[elevators];
-
-    for (int i = 0; i < elevators; i++) {
-        ports[i] = 8081 + i;
-    }
-
-    return ports;
-}
-
-
-public static void main(String[] args) {
-    try {
-        int elevators = args.length > 0
-            ? Integer.parseInt(args[0]) : 4;
-
-        int floors = args.length > 1
-            ? Integer.parseInt(args[1]) : 10;
-
-        CentralController controller =
-            new CentralController(elevators, floors);
-
-        controller.start();
-
-    } catch (IllegalArgumentException e) {
-        System.err.println(
-            "Configuration error: " + e.getMessage()
-        );
-    }
-}
-
-
-public void start() {
-    start(8080);
-}
     public void start(int port) {
-
+        CentralConfig.validateServerPort(port);
+        if (server != null) {
+            throw new IllegalStateException("Central server is already running");
+        }
+        HttpServer candidate = null;
         try {
-            server = HttpServer.create(
-    new InetSocketAddress(port), 0
-);
-
-            server.createContext(
-                "/api/health", this::handleHealth
-            );
-
-            server.createContext(
-                "/api/requests", this::handleRequest
-            );
-
-            server.start();
-
+            candidate = HttpServer.create(new InetSocketAddress(port), 0);
+            candidate.createContext("/api/health", this::handleHealth);
+            candidate.createContext("/api/requests", this::handleRequest);
+            candidate.start();
+            server = candidate;
             System.out.println("NEXUS Central Controller started");
             System.out.println("Elevators: " + numberOfElevators);
             System.out.println("Floors: " + numberOfFloors);
             System.out.println("Port: " + server.getAddress().getPort());
-
-        } catch (IOException e) {
-            System.err.println(
-                "Failed to start server: " + e.getMessage()
-            );
+        } catch (IOException | RuntimeException e) {
+            if (candidate != null) {
+                candidate.stop(0);
+            }
+            throw new IllegalStateException("Failed to start server on port " + port, e);
         }
     }
 
-
-public int getPort() {
-    if (server == null) {
-        throw new IllegalStateException(
-            "Central server has not started"
-        );
+    public int getPort() {
+        if (server == null) {
+            throw new IllegalStateException("Central server has not started");
+        }
+        return server.getAddress().getPort();
     }
 
-    return server.getAddress().getPort();
-}
-
-public void stop() {
-    if (server != null) {
-        server.stop(0);
-        server = null;
+    public void stop() {
+        if (server != null) {
+            server.stop(0);
+            server = null;
+        }
     }
-}
-
 
     private void handleHealth(HttpExchange exchange)
             throws IOException {
@@ -242,7 +163,7 @@ public void stop() {
 
         // First pick up the passenger.
         boolean pickupSuccess =
-            moveElevator(elevatorId, originFloor);
+            elevatorClient.move(elevatorId, originFloor);
 
         if (!pickupSuccess) {
             sendResponse(exchange, 502,
@@ -256,7 +177,7 @@ public void stop() {
 
         // Then travel to the requested destination.
         boolean destinationSuccess =
-            moveElevator(elevatorId, destinationFloor);
+            elevatorClient.move(elevatorId, destinationFloor);
 
         if (!destinationSuccess) {
             sendResponse(exchange, 502,
@@ -289,130 +210,19 @@ public void stop() {
     }
 
     private boolean[] refreshElevatorPositions() {
-
         boolean[] available = new boolean[numberOfElevators];
-
         for (int i = 0; i < numberOfElevators; i++) {
-
             char id = (char) ('A' + i);
-            int port = elevatorPorts[i];
-
-            String url = "http://localhost:" + port
-                + "/api/elevator/status";
-
-            try {
-                HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(url))
-                    .timeout(Duration.ofSeconds(2))
-                    .GET()
-                    .build();
-
-                HttpResponse<String> response = client.send(
-                    request,
-                    HttpResponse.BodyHandlers.ofString()
-                );
-
-                if (response.statusCode() != 200) {
-                    continue;
-                }
-
-                String json = response.body();
-
-                String reportedId =
-                    readString(json, "elevator");
-
-                int floor =
-                    readInteger(json, "currentFloor");
-
-                String status =
-                    readString(json, "status");
-
-                // Reject inconsistent or busy elevators.
-                if (!reportedId.equals(String.valueOf(id))
-                        || floor < 1
-                        || floor > numberOfFloors
-                        || !"IDLE".equals(status)) {
-                    continue;
-                }
-
-                dispatchAlgorithm.updateElevatorFloor(
-                    id, floor
-                );
-
-                available[i] = true;
-
-                System.out.println(
-                    "Elevator " + id
-                    + ": floor " + floor
-                    + " | " + status
-                );
-
-            } catch (IOException | IllegalArgumentException e) {
-                System.err.println(
-                    "Elevator " + id + " unavailable: "
-                    + e.getMessage()
-                );
-
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            OptionalInt floor = elevatorClient.getIdleFloor(id);
+            if (Thread.currentThread().isInterrupted()) {
                 break;
             }
-        }
-
-        return available;
-    }
-
-    private boolean moveElevator(char id, int destination) {
-
-        int port = elevatorPorts[id - 'A'];
-
-        String url = "http://localhost:" + port
-            + "/api/elevator/move";
-
-        try {
-            HttpRequest request = HttpRequest.newBuilder()
-                .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(3))
-                .header("Content-Type", "text/plain")
-                .POST(
-                    HttpRequest.BodyPublishers.ofString(
-                        String.valueOf(destination)
-                    )
-                )
-                .build();
-
-            HttpResponse<String> response = client.send(
-                request,
-                HttpResponse.BodyHandlers.ofString()
-            );
-
-            if (response.statusCode() != 200) {
-                System.err.println(
-                    "Move rejected: HTTP "
-                    + response.statusCode()
-                );
-                return false;
+            if (floor.isPresent()) {
+                dispatchAlgorithm.updateElevatorFloor(id, floor.getAsInt());
+                available[i] = true;
             }
-
-            String result =
-                readString(response.body(), "result");
-
-            int reportedFloor =
-                readInteger(response.body(), "floor");
-
-            return "ARRIVED".equals(result)
-                && reportedFloor == destination;
-
-        } catch (IOException | IllegalArgumentException e) {
-            System.err.println(
-                "Movement error: " + e.getMessage()
-            );
-            return false;
-
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return false;
         }
+        return available;
     }
 
     private static int readInteger(String json, String field) {
@@ -429,22 +239,6 @@ public void stop() {
         }
 
         return Integer.parseInt(matcher.group(1));
-    }
-
-    private static String readString(String json, String field) {
-        Pattern pattern = Pattern.compile(
-            "\"" + field + "\"\\s*:\\s*\"([^\"]+)\""
-        );
-
-        Matcher matcher = pattern.matcher(json);
-
-        if (!matcher.find()) {
-            throw new IllegalArgumentException(
-                "Missing string: " + field
-            );
-        }
-
-        return matcher.group(1);
     }
 
     private static void sendResponse(
