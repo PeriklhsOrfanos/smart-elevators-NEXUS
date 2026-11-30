@@ -18,41 +18,78 @@ public final class CentralConfig {
     private final Duration connectTimeout;
     private final Duration statusTimeout;
     private final Duration movementTimeout;
+    private final Duration completionTimeout;
+    private final Duration pollInterval;
 
     public CentralConfig(int elevators, int floors) {
         this(elevators, floors, 8080, defaultEndpoints(elevators),
             Duration.ofSeconds(2), Duration.ofSeconds(2), Duration.ofSeconds(3));
     }
 
-    public CentralConfig(int elevators, int floors, int port, List<URI> endpoints,
-            Duration connectTimeout, Duration statusTimeout, Duration movementTimeout) {
-        if (elevators < 2 || elevators > 20) {
-            throw new IllegalArgumentException("Elevators must be between 2 and 20");
-        }
-        if (floors < 3 || floors > 200) {
-            throw new IllegalArgumentException("Floors must be between 3 and 200");
-        }
-        validateServerPort(port);
-        if (endpoints == null || endpoints.size() != elevators) {
-            throw new IllegalArgumentException("One endpoint is required per elevator");
-        }
-        List<URI> normalized = new ArrayList<>();
-        Set<URI> unique = new HashSet<>();
-        for (URI endpoint : endpoints) {
-            URI value = normalizeEndpoint(endpoint);
-            if (!unique.add(value)) {
-                throw new IllegalArgumentException("Duplicate elevator endpoint: " + value);
-            }
-            normalized.add(value);
-        }
-        this.elevators = elevators;
-        this.floors = floors;
-        this.port = port;
-        this.endpoints = List.copyOf(normalized);
-        this.connectTimeout = positiveTimeout(connectTimeout);
-        this.statusTimeout = positiveTimeout(statusTimeout);
-        this.movementTimeout = positiveTimeout(movementTimeout);
+   public CentralConfig(int elevators, int floors, int port, List<URI> endpoints,
+        Duration connectTimeout, Duration statusTimeout, Duration movementTimeout) {
+    this(
+        elevators,
+        floors,
+        port,
+        endpoints,
+        connectTimeout,
+        statusTimeout,
+        movementTimeout,
+        Duration.ofMinutes(4),
+        Duration.ofMillis(100)
+    );
+}
+
+public CentralConfig(int elevators, int floors, int port, List<URI> endpoints,
+        Duration connectTimeout, Duration statusTimeout, Duration movementTimeout,
+        Duration completionTimeout, Duration pollInterval) {
+
+    if (elevators < 2 || elevators > 20) {
+        throw new IllegalArgumentException(
+            "Elevators must be between 2 and 20"
+        );
     }
+
+    if (floors < 3 || floors > 200) {
+        throw new IllegalArgumentException(
+            "Floors must be between 3 and 200"
+        );
+    }
+
+    validateServerPort(port);
+
+    if (endpoints == null || endpoints.size() != elevators) {
+        throw new IllegalArgumentException(
+            "One endpoint is required per elevator"
+        );
+    }
+
+    List<URI> normalized = new ArrayList<>();
+    Set<URI> unique = new HashSet<>();
+
+    for (URI endpoint : endpoints) {
+        URI value = normalizeEndpoint(endpoint);
+
+        if (!unique.add(value)) {
+            throw new IllegalArgumentException(
+                "Duplicate elevator endpoint: " + value
+            );
+        }
+
+        normalized.add(value);
+    }
+
+    this.elevators = elevators;
+    this.floors = floors;
+    this.port = port;
+    this.endpoints = List.copyOf(normalized);
+    this.connectTimeout = positiveTimeout(connectTimeout);
+    this.statusTimeout = positiveTimeout(statusTimeout);
+    this.movementTimeout = positiveTimeout(movementTimeout);
+    this.completionTimeout = positiveTimeout(completionTimeout);
+    this.pollInterval = positiveTimeout(pollInterval);
+}
 
     public static CentralConfig fromPorts(int elevators, int floors, int[] ports) {
         if (ports == null || ports.length != elevators) {
@@ -82,6 +119,8 @@ public final class CentralConfig {
         Duration connect = Duration.ofSeconds(2);
         Duration status = Duration.ofSeconds(2);
         Duration movement = Duration.ofSeconds(3);
+        Duration completion = Duration.ofMinutes(4);
+        Duration polling = Duration.ofMillis(100);
         Set<String> options = new HashSet<>();
         for (String arg : args) {
             if (arg == null || arg.isBlank()) {
@@ -118,12 +157,24 @@ public final class CentralConfig {
                 case "--connect-timeout-ms" -> connect = Duration.ofMillis(Long.parseLong(value));
                 case "--status-timeout-ms" -> status = Duration.ofMillis(Long.parseLong(value));
                 case "--movement-timeout-ms" -> movement = Duration.ofMillis(Long.parseLong(value));
+                case "--completion-timeout-ms" ->
+                    completion = Duration.ofMillis(Long.parseLong(value));
+                case "--poll-interval-ms" ->
+                    polling = Duration.ofMillis(Long.parseLong(value));
                 default -> throw new IllegalArgumentException("Unknown option: " + name);
             }
         }
-        return new CentralConfig(elevators, floors, port,
-            endpoints == null ? defaultEndpoints(elevators) : endpoints,
-            connect, status, movement);
+        return new CentralConfig(
+    elevators,
+    floors,
+    port,
+    endpoints == null ? defaultEndpoints(elevators) : endpoints,
+    connect,
+    status,
+    movement,
+    completion,
+    polling
+);
     }
 
     static void validateServerPort(int port) {
@@ -183,4 +234,12 @@ public final class CentralConfig {
     public Duration getConnectTimeout() { return connectTimeout; }
     public Duration getStatusTimeout() { return statusTimeout; }
     public Duration getMovementTimeout() { return movementTimeout; }
+
+    public Duration getCompletionTimeout() {
+    return completionTimeout;
+    }
+
+    public Duration getPollInterval() {
+    return pollInterval;
+    }
 }
